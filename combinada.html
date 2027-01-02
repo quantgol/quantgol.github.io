@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow"><title>Arma tu combinada · QuantGol</title>
+<meta name="theme-color" content="#0f1520">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+<style>
+/* Mismos colores «Noche» que qg.css: va siempre oscura. */
+:root { color-scheme: dark; --fondo: #0f1520; --papel: #141b27; --ink: #f3f6fa; --slate: #9aa5b8; --rule: #34405a; --franja: #ff3b52; --verde: #2fd47c; --ambar: #f5b83d; --ambar-w: #33280f; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fondo); color: var(--ink); font: 400 16px/1.5 "Archivo", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+main { max-width: 620px; margin: 0 auto; padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px)); }
+.marca { font-weight: 800; font-stretch: 75%; color: var(--slate); margin: 0; }
+h1 { font-size: 2.1rem; line-height: 1.05; font-weight: 800; font-stretch: 75%; margin: 2px 0 18px; }
+h2 { font-size: 1.125rem; font-weight: 800; margin: 26px 0 4px; }
+p { margin: 0 0 10px; }
+form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+label { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; font-size: .875rem; font-weight: 600; line-height: 1.25; }
+input { width: 100%; min-height: 52px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--papel); color: var(--ink); font: 800 1.375rem/1 "Archivo", system-ui, sans-serif; }
+input:focus-visible { outline: 2px solid var(--franja); outline-offset: 1px; }
+.res { margin-top: 20px; padding: 16px; border-radius: 8px; background: var(--papel); border-top: 4px solid var(--franja); }
+.res .g { font-size: 1.625rem; line-height: 1.15; font-weight: 800; font-stretch: 85%; margin: 0 0 4px; }
+.res p:last-child { margin: 0; }
+.aviso { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--ambar-w); font-weight: 600; }
+ol { list-style: none; margin: 0; padding: 0; }
+li { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+li b { font-weight: 800; }
+li .c { text-align: right; font-weight: 800; }
+.s { color: var(--slate); font-size: .875rem; }
+.pie { margin-top: 20px; }
+</style></head><body><main>
+<p class="marca">QuantGol</p>
+<h1>Arma tu combinada</h1>
+<form id="f" autocomplete="off">
+  <label for="a">¿Cuánto apuestas?<input id="a" inputmode="decimal" value="10"></label>
+  <label for="g">¿Cuánto quieres ganar?<input id="g" inputmode="decimal" value="20"></label>
+  <label for="n">¿Cuántos partidos?<input id="n" inputmode="numeric" value="3"></label>
+</form>
+<div id="r" aria-live="polite"></div>
+<p class="s pie" id="pie"></p>
+</main>
+<script>
+/** Combinada con más seguridad que llega a multiplicar la apuesta por `mult`, con `n` partidos distintos y una opción
+ *  por partido. Mochila sobre el logaritmo de la cuota, redondeado hacia abajo; al final se comprueba con las cuotas de verdad. */
+function armar(partidos, n, mult) {
+  if (n < 1 || partidos.length < n) return null;
+  const B = 3000, paso = Math.log(mult) / B, W = B + 1;
+  let mejor = new Float64Array((n + 1) * W).fill(-Infinity); mejor[0] = 0;
+  const huella = [];
+  partidos.forEach((m, i) => {
+    const sig = mejor.slice(), h = new Int16Array((n + 1) * W).fill(-1), de = new Int16Array((n + 1) * W);
+    m.o.forEach(([, p, c], j) => {
+      const b = Math.min(B, Math.floor(Math.log(c) / paso + 1e-9)), lp = Math.log(p);
+      for (let k = 0; k < Math.min(n, i + 1); k++) for (let w = 0; w < W; w++) {
+        const v = mejor[k * W + w] + lp;
+        if (v === -Infinity) continue;
+        const z = (k + 1) * W + Math.min(B, w + b);
+        if (v > sig[z]) { sig[z] = v; h[z] = j; de[z] = w; }
+      }
+    });
+    mejor = sig; huella.push([h, de]);
+  });
+  // El redondeo puede dejar justo debajo de la meta una combinada que sí llega: se miran también esas últimas casillas.
+  let gana = null;
+  for (let fin = B; fin >= Math.max(0, B - n); fin--) {
+    if (mejor[n * W + fin] === -Infinity) continue;
+    const sel = [];
+    for (let i = partidos.length - 1, k = n, w = fin; i >= 0 && k > 0; i--) {
+      const z = k * W + w, j = huella[i][0][z];
+      if (j >= 0) { const [t, p, c] = partidos[i].o[j]; sel.unshift({ m: partidos[i], t, p, c }); w = huella[i][1][z]; k--; }
+    }
+    const x = { sel, p: sel.reduce((s, y) => s * y.p, 1), cuota: sel.reduce((s, y) => s * y.c, 1) };
+    if (x.cuota >= mult - 1e-9 && (!gana || x.p > gana.p)) gana = x;
+  }
+  return gana;
+}
+function maximo(partidos, n) {
+  return partidos.map((m) => Math.max(...m.o.map((o) => o[2]))).sort((a, b) => b - a).slice(0, n).reduce((s, c) => s * c, 1);
+}
+</script>
+<script>
+(() => {
+  const D = {"generado": "2027-01-02T20:16:38.464751+00:00", "casa": "1xBet", "partidos": [{"k": "2027-01-03T12:00:00+00:00", "liga": "Escocia Premiership", "local": "Rangers", "visita": "Celtic", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Rangers", 0.4558, 1.77], ["Empate", 0.2277, 3.9], ["Gana Celtic", 0.3165, 4.03], ["Ambos marcan: sí", 0.6451, 1.51], ["Ambos marcan: no", 0.3549, 2.39], ["Más de 1,5 goles", 0.8395, 1.12], ["Menos de 1,5 goles", 0.1605, 4.7], ["Más de 2,5 goles", 0.6375, 1.49], ["Menos de 2,5 goles", 0.3625, 2.3], ["Más de 3,5 goles", 0.4163, 2.31], ["Menos de 3,5 goles", 0.5837, 1.57]]}, {"k": "2027-01-03T13:00:00+00:00", "liga": "Chipre 1ª División", "local": "Omonia Aradippou", "visita": "Karmiotissa", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Omonia Aradippou", 0.4865, 1.83], ["Empate", 0.2688, 3.48], ["Gana Karmiotissa", 0.2447, 4.07], ["Ambos marcan: sí", 0.4594, 1.78], ["Ambos marcan: no", 0.5406, 1.93], ["Más de 1,5 goles", 0.6816, 1.26], ["Menos de 1,5 goles", 0.3184, 3.2], ["Más de 2,5 goles", 0.4184, 1.89], ["Menos de 2,5 goles", 0.5816, 1.84], ["Más de 3,5 goles", 0.2119, 3.08], ["Menos de 3,5 goles", 0.7881, 1.28]]}, {"k": "2027-01-03T14:00:00+00:00", "liga": "Premier League", "local": "Chelsea", "visita": "Newcastle", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Chelsea", 0.5645, 1.85], ["Empate", 0.2167, 4.21], ["Gana Newcastle", 0.2188, 4.21], ["Ambos marcan: sí", 0.5907, 1.52], ["Ambos marcan: no", 0.4093, 2.4], ["Más de 1,5 goles", 0.8202, 1.15], ["Menos de 1,5 goles", 0.1798, 4.91], ["Más de 2,5 goles", 0.6064, 1.56], ["Menos de 2,5 goles", 0.3936, 2.42], ["Más de 3,5 goles", 0.3831, 2.46], ["Menos de 3,5 goles", 0.6169, 1.64]]}, {"k": "2027-01-03T14:30:00+00:00", "liga": "Escocia Premiership", "local": "ST Mirren", "visita": "Aberdeen", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana ST Mirren", 0.4101, 2.42], ["Empate", 0.2506, 3.38], ["Gana Aberdeen", 0.3394, 2.73], ["Ambos marcan: sí", 0.571, 1.57], ["Ambos marcan: no", 0.429, 2.25], ["Más de 1,5 goles", 0.7734, 1.19], ["Menos de 1,5 goles", 0.2266, 3.76], ["Más de 2,5 goles", 0.5369, 1.72], ["Menos de 2,5 goles", 0.4632, 2.05], ["Más de 3,5 goles", 0.314, 2.63], ["Menos de 3,5 goles", 0.686, 1.38]]}, {"k": "2027-01-03T15:00:00+00:00", "liga": "Chipre 1ª División", "local": "Omonia 29is Maiou", "visita": "Olympiakos", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Omonia 29is Maiou", 0.3278, 3.56], ["Empate", 0.2666, 3.54], ["Gana Olympiakos", 0.4056, 1.94], ["Ambos marcan: sí", 0.5149, 1.62], ["Ambos marcan: no", 0.4851, 2.17], ["Más de 1,5 goles", 0.7204, 1.19], ["Menos de 1,5 goles", 0.2796, 3.76], ["Más de 2,5 goles", 0.4659, 1.72], ["Menos de 2,5 goles", 0.5341, 2.03], ["Más de 3,5 goles", 0.2506, 2.66], ["Menos de 3,5 goles", 0.7494, 1.37]]}, {"k": "2027-01-03T16:00:00+00:00", "liga": "LaLiga", "local": "Villarreal", "visita": "Sevilla", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Villarreal", 0.4981, 1.99], ["Empate", 0.2304, 3.96], ["Gana Sevilla", 0.2715, 3.82], ["Ambos marcan: sí", 0.6034, 1.53], ["Ambos marcan: no", 0.3966, 2.37], ["Más de 1,5 goles", 0.8135, 1.18], ["Menos de 1,5 goles", 0.1865, 4.71], ["Más de 2,5 goles", 0.596, 1.68], ["Menos de 2,5 goles", 0.404, 2.38], ["Más de 3,5 goles", 0.3723, 2.55], ["Menos de 3,5 goles", 0.6278, 1.52]]}, {"k": "2027-01-03T16:00:00+00:00", "liga": "LaLiga", "local": "Malaga", "visita": "Elche", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Malaga", 0.4465, 2.61], ["Empate", 0.2443, 3.67], ["Gana Elche", 0.3092, 2.77], ["Ambos marcan: sí", 0.5811, 1.58], ["Ambos marcan: no", 0.4189, 2.26], ["Más de 1,5 goles", 0.7862, 1.22], ["Menos de 1,5 goles", 0.2138, 4.09], ["Más de 2,5 goles", 0.5551, 1.81], ["Menos de 2,5 goles", 0.4449, 2.15], ["Más de 3,5 goles", 0.3314, 2.86], ["Menos de 3,5 goles", 0.6686, 1.43]]}, {"k": "2027-01-03T16:00:00+00:00", "liga": "LaLiga", "local": "Celta Vigo", "visita": "Deportivo La Coruna", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Celta Vigo", 0.4916, 1.94], ["Empate", 0.2413, 3.68], ["Gana Deportivo La Coruna", 0.2671, 4.37], ["Ambos marcan: sí", 0.562, 1.83], ["Ambos marcan: no", 0.438, 1.89], ["Más de 1,5 goles", 0.7778, 1.31], ["Menos de 1,5 goles", 0.2223, 3.31], ["Más de 2,5 goles", 0.543, 2.08], ["Menos de 2,5 goles", 0.457, 1.87], ["Más de 3,5 goles", 0.3198, 3.52], ["Menos de 3,5 goles", 0.6802, 1.3]]}, {"k": "2027-01-03T16:00:00+00:00", "liga": "LaLiga", "local": "Real Madrid", "visita": "Getafe", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Real Madrid", 0.7716, 1.11], ["Empate", 0.1334, 12.3], ["Gana Getafe", 0.095, 31.0], ["Ambos marcan: sí", 0.5944, 2.34], ["Ambos marcan: no", 0.4057, 1.54], ["Más de 1,5 goles", 0.904, 1.06], ["Menos de 1,5 goles", 0.096, 7.34], ["Más de 2,5 goles", 0.753, 1.32], ["Menos de 2,5 goles", 0.247, 3.31], ["Más de 3,5 goles", 0.5547, 1.91], ["Menos de 3,5 goles", 0.4452, 2.03]]}, {"k": "2027-01-03T16:00:00+00:00", "liga": "LaLiga", "local": "Real Betis", "visita": "Alaves", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Real Betis", 0.5148, 1.71], ["Empate", 0.2268, 4.36], ["Gana Alaves", 0.2585, 4.97], ["Ambos marcan: sí", 0.6039, 1.63], ["Ambos marcan: no", 0.3961, 2.17], ["Más de 1,5 goles", 0.8174, 1.19], ["Menos de 1,5 goles", 0.1826, 4.5], ["Más de 2,5 goles", 0.602, 1.7], ["Menos de 2,5 goles", 0.398, 2.34], ["Más de 3,5 goles", 0.3785, 2.58], ["Menos de 3,5 goles", 0.6215, 1.51]]}, {"k": "2027-01-03T16:00:00+00:00", "liga": "LaLiga", "local": "Racing Santander", "visita": "Athletic Club", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Racing Santander", 0.1826, 4.44], ["Empate", 0.1882, 4.44], ["Gana Athletic Club", 0.6292, 1.77], ["Ambos marcan: sí", 0.6336, 1.44], ["Ambos marcan: no", 0.3664, 2.62], ["Más de 1,5 goles", 0.87, 1.12], ["Menos de 1,5 goles", 0.13, 5.56], ["Más de 2,5 goles", 0.6896, 1.44], ["Menos de 2,5 goles", 0.3104, 2.76], ["Más de 3,5 goles", 0.4757, 2.15], ["Menos de 3,5 goles", 0.5243, 1.81]]}, {"k": "2027-01-03T16:30:00+00:00", "liga": "Premier League", "local": "Manchester City", "visita": "Tottenham", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Manchester City", 0.5313, 1.74], ["Empate", 0.233, 4.31], ["Gana Tottenham", 0.2357, 4.82], ["Ambos marcan: sí", 0.5572, 1.59], ["Ambos marcan: no", 0.4428, 2.24], ["Más de 1,5 goles", 0.7839, 1.19], ["Menos de 1,5 goles", 0.2162, 4.54], ["Más de 2,5 goles", 0.5518, 1.66], ["Menos de 2,5 goles", 0.4482, 2.42], ["Más de 3,5 goles", 0.3282, 2.48], ["Menos de 3,5 goles", 0.6718, 1.54]]}, {"k": "2027-01-03T17:00:00+00:00", "liga": "Chipre 1ª División", "local": "Apollon Limassol", "visita": "Omonia Nicosia", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Apollon Limassol", 0.3918, 3.99], ["Empate", 0.2635, 3.54], ["Gana Omonia Nicosia", 0.3447, 1.83], ["Ambos marcan: sí", 0.5285, 1.66], ["Ambos marcan: no", 0.4715, 2.09], ["Más de 1,5 goles", 0.7326, 1.19], ["Menos de 1,5 goles", 0.2674, 3.78], ["Más de 2,5 goles", 0.4815, 1.75], ["Menos de 2,5 goles", 0.5185, 1.99], ["Más de 3,5 goles", 0.264, 2.78], ["Menos de 3,5 goles", 0.736, 1.34]]}, {"k": "2027-01-03T17:30:00+00:00", "liga": "Serie A", "local": "Udinese", "visita": "Atalanta", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Udinese", 0.2317, 3.42], ["Empate", 0.2128, 3.83], ["Gana Atalanta", 0.5555, 2.16], ["Ambos marcan: sí", 0.6231, 1.52], ["Ambos marcan: no", 0.3769, 2.4], ["Más de 1,5 goles", 0.8417, 1.19], ["Menos de 1,5 goles", 0.1583, 4.51], ["Más de 2,5 goles", 0.641, 1.7], ["Menos de 2,5 goles", 0.359, 2.35], ["Más de 3,5 goles", 0.4201, 2.53], ["Menos de 3,5 goles", 0.5799, 1.53]]}, {"k": "2027-01-03T17:30:00+00:00", "liga": "Serie A", "local": "Bologna", "visita": "Juventus", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Bologna", 0.2753, 4.0], ["Empate", 0.2401, 3.5], ["Gana Juventus", 0.4845, 2.08], ["Ambos marcan: sí", 0.5729, 1.88], ["Ambos marcan: no", 0.4271, 1.84], ["Más de 1,5 goles", 0.7855, 1.38], ["Menos de 1,5 goles", 0.2145, 2.98], ["Más de 2,5 goles", 0.5543, 2.23], ["Menos de 2,5 goles", 0.4457, 1.77], ["Más de 3,5 goles", 0.3306, 3.79], ["Menos de 3,5 goles", 0.6694, 1.26]]}, {"k": "2027-01-03T17:30:00+00:00", "liga": "Serie A", "local": "Inter", "visita": "Sassuolo", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Inter", 0.7138, 1.26], ["Empate", 0.1546, 7.32], ["Gana Sassuolo", 0.1316, 11.6], ["Ambos marcan: sí", 0.6411, 1.71], ["Ambos marcan: no", 0.3589, 2.04], ["Más de 1,5 goles", 0.9031, 1.08], ["Menos de 1,5 goles", 0.0969, 6.68], ["Más de 2,5 goles", 0.7514, 1.33], ["Menos de 2,5 goles", 0.2486, 3.25], ["Más de 3,5 goles", 0.5526, 1.91], ["Menos de 3,5 goles", 0.4474, 2.03]]}, {"k": "2027-01-03T17:30:00+00:00", "liga": "Serie A", "local": "Parma", "visita": "Napoli", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Parma", 0.1659, 8.1], ["Empate", 0.2063, 5.04], ["Gana Napoli", 0.6278, 1.44], ["Ambos marcan: sí", 0.5305, 1.85], ["Ambos marcan: no", 0.4695, 1.87], ["Más de 1,5 goles", 0.7978, 1.2], ["Menos de 1,5 goles", 0.2022, 4.41], ["Más de 2,5 goles", 0.5723, 1.7], ["Menos de 2,5 goles", 0.4277, 2.35], ["Más de 3,5 goles", 0.3483, 2.53], ["Menos de 3,5 goles", 0.6517, 1.53]]}, {"k": "2027-01-03T17:30:00+00:00", "liga": "Serie A", "local": "Como", "visita": "Lecce", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Como", 0.7052, 1.29], ["Empate", 0.1724, 6.5], ["Gana Lecce", 0.1224, 11.9], ["Ambos marcan: sí", 0.5343, 1.87], ["Ambos marcan: no", 0.4657, 1.85], ["Más de 1,5 goles", 0.8378, 1.12], ["Menos de 1,5 goles", 0.1622, 5.46], ["Más de 2,5 goles", 0.6346, 1.49], ["Menos de 2,5 goles", 0.3654, 2.61], ["Más de 3,5 goles", 0.4131, 2.3], ["Menos de 3,5 goles", 0.5869, 1.72]]}, {"k": "2027-01-03T19:45:00+00:00", "liga": "Ligue 1", "local": "Lens", "visita": "Paris Saint Germain", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Lens", 0.2167, 5.43], ["Empate", 0.2017, 4.88], ["Gana Paris Saint Germain", 0.5816, 1.6], ["Ambos marcan: sí", 0.6431, 1.45], ["Ambos marcan: no", 0.3569, 2.59], ["Más de 1,5 goles", 0.8624, 1.09], ["Menos de 1,5 goles", 0.1376, 6.45], ["Más de 2,5 goles", 0.6761, 1.39], ["Menos de 2,5 goles", 0.3239, 2.98], ["Más de 3,5 goles", 0.4598, 2.06], ["Menos de 3,5 goles", 0.5402, 1.89]]}, {"k": "2027-01-04T17:00:00+00:00", "liga": "Chipre 1ª División", "local": "Aris", "visita": "Krasava Ypsonas", "t": "2027-01-02T18:32:14.751100+00:00", "o": [["Gana Aris", 0.6385, 1.21], ["Empate", 0.2097, 6.1], ["Gana Krasava Ypsonas", 0.1518, 11.2], ["Ambos marcan: sí", 0.4873, 1.98], ["Ambos marcan: no", 0.5127, 1.74], ["Más de 1,5 goles", 0.7693, 1.11], ["Menos de 1,5 goles", 0.2307, 4.85], ["Más de 2,5 goles", 0.5311, 1.44], ["Menos de 2,5 goles", 0.4689, 2.42], ["Más de 3,5 goles", 0.3086, 2.21], ["Menos de 3,5 goles", 0.6914, 1.61]]}, {"k": "2027-01-05T19:30:00+00:00", "liga": "Premier League", "local": "Arsenal", "visita": "Brentford", "t": "2027-01-02T19:31:39.576577+00:00", "o": [["Gana Arsenal", 0.604, 1.58], ["Empate", 0.2071, 4.67], ["Gana Brentford", 0.1889, 5.9], ["Ambos marcan: sí", 0.5749, 1.65], ["Ambos marcan: no", 0.4251, 2.13], ["Más de 1,5 goles", 0.8215, 1.17], ["Menos de 1,5 goles", 0.1785, 4.86], ["Más de 2,5 goles", 0.6085, 1.65], ["Menos de 2,5 goles", 0.3915, 2.45], ["Más de 3,5 goles", 0.3852, 2.49], ["Menos de 3,5 goles", 0.6148, 1.54]]}, {"k": "2027-01-05T19:30:00+00:00", "liga": "Premier League", "local": "Everton", "visita": "Aston Villa", "t": "2027-01-02T19:31:39.576577+00:00", "o": [["Gana Everton", 0.3366, 3.1], ["Empate", 0.2424, 3.68], ["Gana Aston Villa", 0.421, 2.37], ["Ambos marcan: sí", 0.5993, 1.6], ["Ambos marcan: no", 0.4007, 2.22], ["Más de 1,5 goles", 0.799, 1.24], ["Menos de 1,5 goles", 0.201, 3.92], ["Más de 2,5 goles", 0.574, 1.83], ["Menos de 2,5 goles", 0.426, 2.14], ["Más de 3,5 goles", 0.35, 2.86], ["Menos de 3,5 goles", 0.65, 1.43]]}, {"k": "2027-01-05T19:30:00+00:00", "liga": "Premier League", "local": "Brighton", "visita": "Bournemouth", "t": "2027-01-02T19:31:39.576577+00:00", "o": [["Gana Brighton", 0.5224, 1.76], ["Empate", 0.2246, 4.31], ["Gana Bournemouth", 0.253, 4.62], ["Ambos marcan: sí", 0.606, 1.61], ["Ambos marcan: no", 0.394, 2.2], ["Más de 1,5 goles", 0.8207, 1.19], ["Menos de 1,5 goles", 0.1793, 4.5], ["Más de 2,5 goles", 0.6073, 1.69], ["Menos de 2,5 goles", 0.3927, 2.36], ["Más de 3,5 goles", 0.384, 2.58], ["Menos de 3,5 goles", 0.616, 1.51]]}, {"k": "2027-01-05T19:30:00+00:00", "liga": "Premier League", "local": "Nottingham Forest", "visita": "Hull City", "t": "2027-01-02T19:31:39.576577+00:00", "o": [["Gana Nottingham Forest", 0.6066, 1.64], ["Empate", 0.2124, 4.26], ["Gana Hull City", 0.181, 5.8], ["Ambos marcan: sí", 0.5412, 1.86], ["Ambos marcan: no", 0.4588, 1.86], ["Más de 1,5 goles", 0.7971, 1.27], ["Menos de 1,5 goles", 0.2029, 3.64], ["Más de 2,5 goles", 0.5712, 1.94], ["Menos de 2,5 goles", 0.4288, 2.0], ["Más de 3,5 goles", 0.3472, 3.15], ["Menos de 3,5 goles", 0.6529, 1.37]]}, {"k": "2027-01-05T20:15:00+00:00", "liga": "Premier League", "local": "Sunderland", "visita": "Liverpool", "t": "2027-01-02T20:16:38.464751+00:00", "o": [["Gana Sunderland", 0.2334, 4.88], ["Empate", 0.2237, 4.26], ["Gana Liverpool", 0.5429, 1.74], ["Ambos marcan: sí", 0.5861, 1.67], ["Ambos marcan: no", 0.4139, 2.11], ["Más de 1,5 goles", 0.8105, 1.21], ["Menos de 1,5 goles", 0.1895, 4.29], ["Más de 2,5 goles", 0.5914, 1.76], ["Menos de 2,5 goles", 0.4086, 2.23], ["Más de 3,5 goles", 0.3675, 2.73], ["Menos de 3,5 goles", 0.6325, 1.46]]}]}, $ = (id) => document.getElementById(id), HORA = 3600e3;
+  const VIEJA = 12 * HORA;      // una cuota de hace más de 12 horas ya no se usa
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const nf = (x, d = 0) => x.toLocaleString("es", { maximumFractionDigits: d });
+  const plata = (x) => x.toLocaleString("es", { minimumFractionDigits: Math.abs(x - Math.round(x)) < .005 ? 0 : 2, maximumFractionDigits: 2 });
+  const cuando = (t) => new Intl.DateTimeFormat("es", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(t));
+  // «1.500,50», «1500.5» y «10,5» valen; el último separador con 1 o 2 cifras detrás es el decimal
+  const leer = (id) => {
+    const s = $(id).value.replace(/[^\d.,]/g, ""), m = s.match(/^(.*)[.,](\d{1,2})$/);
+    return m ? +`${m[1].replace(/[.,]/g, "") || 0}.${m[2]}` : +s.replace(/[.,]/g, "");
+  };
+  const veces = (p) => (p >= .1 ? `unas ${nf(p * 10, 1)} de cada 10 veces` : p >= .01 ? `menos de 1 de cada 10 veces (${nf(p * 10, 1)} de cada 10)` : "casi nunca (menos de 0,1 de cada 10 veces)");
+  const caja = (t, s) => `<div class="res"><p class="g">${t}</p><p>${s}</p></div>`;
+  function pintar() {
+    const ahora = Date.now();
+    const ps = D.partidos.filter((m) => Date.parse(m.k) > ahora + 5 * 60e3 && ahora - Date.parse(m.t) < VIEJA);
+    const a = leer("a"), g = leer("g"), n = Math.round(leer("n"));
+    $("pie").innerHTML = ps.length ? `Cuotas de ${esc(D.casa)} bajadas el ${esc(cuando(Math.min(...ps.map((m) => Date.parse(m.t)))))}. Cambian seguido: mira la cuota antes de apostar. La seguridad es la que calcula QuantGol y no es una garantía. Solo para mayores de 18 años.` : "";
+    if (!ps.length) return void ($("r").innerHTML = caja("No hay cuotas recientes", `No hay partidos próximos con cuotas de ${esc(D.casa)} de las últimas 12 horas. Vuelve a entrar más tarde.`));
+    if (!(a > 0) || !(g > 0) || !(n >= 1)) return void ($("r").innerHTML = caja("Completa las tres casillas", "Pon cuánto apuestas, cuánto quieres ganar y cuántos partidos."));
+    const tope = Math.min(10, ps.length);
+    if (n > tope) return void ($("r").innerHTML = caja(`Pon ${tope} partidos o menos`, tope < 10 ? `Ahora hay ${ps.length} partidos con cuota.` : "Con más de 10 casi nunca se cumplen todos."));
+    const mult = (a + g) / a, x = armar(ps, n, mult);
+    if (!x) return void ($("r").innerHTML = caja("No se llega a esa ganancia", `Con ${n} ${n === 1 ? "partido" : "partidos"} y ${plata(a)} apostados, lo máximo sería ganar ${plata(a * (maximo(ps, n) - 1))}. Baja la ganancia o pon más partidos.`));
+    $("r").innerHTML = `<div class="res"><p class="g">Se cumple ${veces(x.p)}</p>
+      <p>Si aciertas ${n === 1 ? "el partido" : `los ${n} partidos`}, cobras <b>${plata(a * x.cuota)}</b>: tus ${plata(a)} más <b>${plata(a * (x.cuota - 1))}</b> de ganancia. Cuota total ${nf(x.cuota, 2)}.</p></div>
+      <p class="aviso">${n === 1 ? "Si falla" : "Si falla uno solo"}, pierdes los ${plata(a)} que apostaste.</p>
+      <h2>${n === 1 ? "El partido" : `Los ${n} partidos`}</h2><ol>${x.sel.map((s) => `<li><b>${esc(s.t)}</b><span class="c">${nf(s.c, 2)}</span>
+        <span class="s">${esc(s.m.local)} – ${esc(s.m.visita)}<br>${esc(s.m.liga)} · ${esc(cuando(s.m.k))}</span><span class="s c">${nf(s.p * 10, 1)} de 10</span></li>`).join("")}</ol>
+      <p class="s" style="margin-top:8px">A la derecha: la cuota y, debajo, cuántas veces de cada 10 se cumple según QuantGol.</p>`;
+  }
+  $("f").addEventListener("input", pintar);
+  $("f").addEventListener("submit", (e) => { e.preventDefault(); document.activeElement.blur(); });
+  pintar();
+  setInterval(pintar, 60e3);
+})();
+</script></body></html>
